@@ -74,6 +74,7 @@ class Settings:
     data_dir: Path = field(init=False)
     samples_dir: Path = field(init=False)
     jobs_dir: Path = field(init=False)
+    demo_dir: Path = field(init=False)
 
     colmap_bin: Path | None = field(default_factory=resolve_colmap_binary)
     dev_mode: bool = field(default_factory=detect_dev_mode)
@@ -134,11 +135,18 @@ class Settings:
     confidence_weight_points: float = 0.20
     confidence_weight_parallax: float = 0.15
 
+    # API upload & long-running job limits.
+    max_upload_bytes: int = 500 * 1024 * 1024  # 500 MB
+    max_video_duration_sec: float = 40.0
+    job_timeout_sec: int = 1800  # 30 minutes
+    uncertainty_k_neighbors: int = 8
+
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root)
         self.data_dir = Path(os.environ.get("MEASURESCAN_DATA_DIR", self.repo_root / "data"))
         self.samples_dir = self.data_dir / "samples"
         self.jobs_dir = self.data_dir / "jobs"
+        self.demo_dir = Path(os.environ.get("MEASURESCAN_DEMO_DIR", self.data_dir / "demo"))
         if self.colmap_bin is not None:
             self.colmap_bin = Path(self.colmap_bin)
         if self.dev_mode:

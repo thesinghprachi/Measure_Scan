@@ -17,6 +17,7 @@ from .scale import (
     single_global_fit,
 )
 from .sfm import SfMError, SfMResult, run_colmap
+from .uncertainty import build_points_tree, estimate_scene_scale, local_noise, measurement_error
 
 __all__ = [
     "Camera",
@@ -32,12 +33,16 @@ __all__ = [
     "SfMResult",
     "SparseModel",
     "build_metrics_payload",
+    "build_points_tree",
     "compute_frame_parallax",
+    "estimate_scene_scale",
     "export_cameras_json",
     "extract_keyframes",
     "frame_scale",
     "get_settings",
     "global_scale",
+    "local_noise",
+    "measurement_error",
     "read_model",
     "run_colmap",
     "run_depth",
