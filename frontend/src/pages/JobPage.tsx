@@ -4,7 +4,7 @@ import { ApiError, fileUrl, getResult, getStatus } from "../api/client";
 import type { JobResultResponse, JobStatusResponse } from "../api/types";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { ProgressBar } from "../components/ProgressBar";
-import { PointCloudViewer } from "../components/viewer/PointCloudViewer";
+import { ResultsTabs } from "../components/ResultsTabs";
 
 const POLL_INTERVAL_MS = 1500;
 
@@ -156,11 +156,7 @@ export const JobPage: React.FC = () => {
             </a>
           </div>
 
-          <PointCloudViewer
-            jobId={result.job_id}
-            pointcloudUrl={fileUrl(result.files.pointcloud)}
-            camerasUrl={fileUrl(result.files.cameras)}
-          />
+          <ResultsTabs result={result} />
         </section>
       )}
     </main>
