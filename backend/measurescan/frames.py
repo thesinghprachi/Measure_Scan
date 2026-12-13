@@ -22,7 +22,7 @@ class FrameInfo:
     blur_score: float
 
 
-def resize_max_dimension(image: np.ndarray, max_size: int = 1024) -> np.ndarray:
+def resize_max_dimension(image: np.ndarray, max_size: int = 1280) -> np.ndarray:
     """Resize an image preserving aspect ratio so max(height, width) <= max_size.
 
     Reused from C:\\FINAL_YEAR_PROJECT\\resize_images.py.
@@ -151,7 +151,7 @@ def extract_keyframes(
         max_frames: Hard upper cap on kept frames (default 100).
         blur_threshold: Minimum Laplacian variance for a frame to be kept.
         min_motion_px: Minimum optical-flow pixel displacement between kept frames.
-        max_image_size: Maximum width/height in pixels after resizing (default 1024).
+        max_image_size: Maximum width/height in pixels after resizing (default 1280).
         candidate_pool_size: Number of evenly spaced frames decoded for filtering.
 
     Returns:
@@ -166,8 +166,17 @@ def extract_keyframes(
 
     eff_blur = settings.blur_threshold if blur_threshold is None else float(blur_threshold)
     eff_motion = settings.min_motion_px if min_motion_px is None else float(min_motion_px)
-    eff_max_size = settings.max_image_size if max_image_size is None else int(max_image_size)
-    target_min, target_max = _normalize_target(target, max_frames)
+    eff_max_size = min(
+        settings.max_image_size,
+        settings.max_image_size if max_image_size is None else int(max_image_size),
+    )
+    effective_cap = min(max_frames, settings.max_frames)
+    effective_target = (
+        (settings.target_frames_min, settings.target_frames_max)
+        if settings.dev_mode and target == (50, 100)
+        else target
+    )
+    target_min, target_max = _normalize_target(effective_target, effective_cap)
 
     cap = cv2.VideoCapture(str(video_p))
     if not cap.isOpened():
@@ -242,7 +251,7 @@ def extract_keyframes(
         if len(kept) < target_min:
             kept = sharp_candidates
 
-    kept = _cap_evenly_by_sharpness(kept, min(target_max, max_frames))
+    kept = _cap_evenly_by_sharpness(kept, min(target_max, effective_cap))
 
     out_p.mkdir(parents=True, exist_ok=True)
     for stale in out_p.glob("*.jpg"):

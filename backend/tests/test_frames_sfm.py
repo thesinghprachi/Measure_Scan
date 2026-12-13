@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+import time
 from pathlib import Path
 
 import cv2
@@ -132,9 +133,30 @@ def test_run_colmap_plain_error_on_empty_dir(tmp_path: Path) -> None:
         run_colmap(empty_dir, tmp_path / "sfm")
 
 
+def test_run_colmap_missing_binary_mentions_colmap_bin(tmp_path: Path) -> None:
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    for i in range(1, 4):
+        img = np.zeros((64, 64, 3), dtype=np.uint8)
+        cv2.imwrite(str(frames_dir / f"{i:04d}.jpg"), img)
+    with pytest.raises(SfMError, match="COLMAP_BIN"):
+        run_colmap(frames_dir, tmp_path / "sfm", colmap_bin=tmp_path / "missing_colmap.exe")
+
+
+def test_dev_mode_defaults_and_caps() -> None:
+    settings = get_settings()
+    assert settings.dev_mode is True
+    assert settings.use_gpu is False
+    assert settings.max_frames == 30
+    assert settings.sift_max_image_size == 1280
+    assert settings.sift_max_num_features == 4000
+
+
+@pytest.mark.slow
 def test_sample_video_frames_and_sfm(tmp_path: Path) -> None:
     assert SAMPLE_VIDEO.is_file(), f"Missing sample video at {SAMPLE_VIDEO}"
     settings = get_settings()
+    assert settings.dev_mode is True
 
     frames_dir = tmp_path / "keyframes"
     sfm_dir = tmp_path / "sfm"
@@ -142,13 +164,27 @@ def test_sample_video_frames_and_sfm(tmp_path: Path) -> None:
     frames = extract_keyframes(
         SAMPLE_VIDEO,
         frames_dir,
-        target=(50, 100),
-        max_frames=100,
     )
-    assert 50 <= len(frames) <= 100
+    assert 20 <= len(frames) <= 30
     assert all(f.blur_score >= settings.blur_threshold for f in frames)
 
+    first_img = cv2.imread(str(frames[0].path))
+    assert first_img is not None
+    assert max(first_img.shape[:2]) <= 1280
+
+    t0 = time.perf_counter()
     sfm_result = run_colmap(frames_dir, sfm_dir)
+    elapsed = time.perf_counter() - t0
+    print(
+        f"\n[COLMAP CPU] elapsed={elapsed:.2f}s | "
+        f"registered={sfm_result.num_registered_images}/{sfm_result.num_input_images} "
+        f"({sfm_result.registration_ratio:.1%}) | points3D={sfm_result.num_points3d}"
+    )
+
+    assert sfm_result.log_file is not None and sfm_result.log_file.is_file()
+    assert sfm_result.log_file.stat().st_size > 0
+    assert len(sfm_result.model.cameras) == 1
+    assert next(iter(sfm_result.model.cameras.values())).model == "SIMPLE_RADIAL"
     assert sfm_result.registration_ratio >= 0.70
     assert sfm_result.num_points3d > 500
     assert len(sfm_result.model.images) == sfm_result.num_registered_images

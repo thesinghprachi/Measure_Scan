@@ -4,51 +4,48 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+DEV_MAX_FRAMES = 30
+PROD_MAX_FRAMES = 100
+SIFT_MAX_IMAGE_SIZE = 1280
+SIFT_MAX_NUM_FEATURES = 4000
 
 
 def _default_repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def detect_dev_mode() -> bool:
+    """Return True when DEV_MODE is enabled (defaults to True during pytest runs)."""
+    for env_key in ("DEV_MODE", "MEASURESCAN_DEV_MODE"):
+        env_val = os.environ.get(env_key)
+        if env_val is not None:
+            return env_val.strip().lower() in {"1", "true", "yes", "on"}
+    return "pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST") is not None
+
+
 def detect_cuda_available() -> bool:
-    """Return True when an NVIDIA CUDA GPU is usable on this host."""
+    """CPU-only configuration: always returns False unless explicitly overridden."""
     env_override = os.environ.get("MEASURESCAN_USE_GPU")
     if env_override is not None:
         return env_override.strip().lower() in {"1", "true", "yes", "on"}
-
-    if shutil.which("nvidia-smi"):
-        try:
-            proc = subprocess.run(
-                ["nvidia-smi", "-L"],
-                capture_output=True,
-                text=True,
-                timeout=3,
-                check=False,
-            )
-            if proc.returncode == 0 and "GPU " in proc.stdout:
-                return True
-        except OSError:
-            pass
-
-    try:
-        import torch  # type: ignore
-
-        return bool(torch.cuda.is_available())
-    except Exception:
-        return False
+    return False
 
 
 def resolve_colmap_binary(explicit: str | Path | None = None) -> Path | None:
-    """Locate the COLMAP executable from an explicit path, env var, PATH, or known install."""
-    candidates: list[Path] = []
+    """Locate the COLMAP executable from explicit arg, COLMAP_BIN env var, PATH, or known install."""
     if explicit is not None:
-        candidates.append(Path(explicit))
-    env_bin = os.environ.get("MEASURESCAN_COLMAP_BIN")
-    if env_bin:
-        candidates.append(Path(env_bin))
+        explicit_path = Path(explicit)
+        return explicit_path if explicit_path.is_file() else None
+
+    candidates: list[Path] = []
+    for env_key in ("COLMAP_BIN", "MEASURESCAN_COLMAP_BIN"):
+        env_bin = os.environ.get(env_key)
+        if env_bin:
+            candidates.append(Path(env_bin))
     which_bin = shutil.which("colmap")
     if which_bin:
         candidates.append(Path(which_bin))
@@ -79,20 +76,25 @@ class Settings:
     jobs_dir: Path = field(init=False)
 
     colmap_bin: Path | None = field(default_factory=resolve_colmap_binary)
-    use_gpu: bool = field(default_factory=detect_cuda_available)
+    dev_mode: bool = field(default_factory=detect_dev_mode)
+    use_gpu: bool = False
 
-    # Frame extraction defaults (max_image_size reused from C:\FINAL_YEAR_PROJECT\resize_images.py).
-    max_image_size: int = 1024
+    # Frame extraction defaults (max_image_size=1280; DEV_MODE caps at 30, PROD max 100).
+    max_image_size: int = SIFT_MAX_IMAGE_SIZE
+    dev_max_frames: int = DEV_MAX_FRAMES
+    prod_max_frames: int = PROD_MAX_FRAMES
     target_frames_min: int = 50
     target_frames_max: int = 100
-    max_frames: int = 100
+    max_frames: int = PROD_MAX_FRAMES
     blur_threshold: float = 40.0
     min_motion_px: float = 6.0
     jpeg_quality: int = 92
 
-    # COLMAP defaults.
+    # COLMAP CPU-only SIFT defaults.
     colmap_camera_model: str = "SIMPLE_RADIAL"
     colmap_single_camera: bool = True
+    sift_max_image_size: int = SIFT_MAX_IMAGE_SIZE
+    sift_max_num_features: int = SIFT_MAX_NUM_FEATURES
     colmap_overlap: int = 20
     colmap_loop_detection: bool = False
     colmap_num_threads: int = -1
@@ -109,6 +111,14 @@ class Settings:
         self.jobs_dir = self.data_dir / "jobs"
         if self.colmap_bin is not None:
             self.colmap_bin = Path(self.colmap_bin)
+        if self.dev_mode:
+            self.max_frames = min(self.max_frames, self.dev_max_frames)
+            self.target_frames_min = 20
+            self.target_frames_max = self.dev_max_frames
+        else:
+            self.max_frames = min(self.max_frames, self.prod_max_frames)
+            self.target_frames_min = 50
+            self.target_frames_max = self.prod_max_frames
 
 
 def get_settings() -> Settings:

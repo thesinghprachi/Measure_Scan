@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from .colmap_io import SparseModel, read_model
@@ -33,6 +35,7 @@ class SfMResult:
     num_points3d: int
     model: SparseModel
     logs: dict[str, str] = field(default_factory=dict)
+    log_file: Path | None = None
 
 
 def _colmap_env(colmap_bin: Path) -> dict[str, str]:
@@ -49,38 +52,93 @@ def _colmap_env(colmap_bin: Path) -> dict[str, str]:
     return env
 
 
+@lru_cache(maxsize=8)
+def _uses_colmap4_feature_flags(colmap_bin_str: str) -> bool:
+    """Detect whether COLMAP uses v4 FeatureExtraction/FeatureMatching option namespaces."""
+    colmap_bin = Path(colmap_bin_str)
+    try:
+        proc = subprocess.run(
+            [str(colmap_bin), "feature_extractor", "--help"],
+            env=_colmap_env(colmap_bin),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        help_text = (proc.stdout or "") + (proc.stderr or "")
+        return "--FeatureExtraction.use_gpu" in help_text
+    except Exception:
+        return False
+
+
 def _run_colmap_step(
     colmap_bin: Path,
     args: list[str],
     step_name: str,
     env: dict[str, str],
     timeout_sec: int,
+    log_file: Path | None = None,
 ) -> str:
     cmd = [str(colmap_bin), *args]
+    collected: list[str] = []
+    timed_out = False
+
+    def _on_timeout(proc: subprocess.Popen[str]) -> None:
+        nonlocal timed_out
+        timed_out = True
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
-            timeout=timeout_sec,
-            check=False,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise SfMError(
-            f"3D reconstruction timed out during {step_name} after {timeout_sec}s; "
-            "try using fewer frames or a shorter video."
-        ) from exc
     except OSError as exc:
         raise SfMError(
             f"Could not launch COLMAP ({colmap_bin}) during {step_name}: {exc}"
         ) from exc
 
-    combined_log = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
-    if proc.returncode != 0:
+    timer = threading.Timer(timeout_sec, _on_timeout, args=(proc,))
+    timer.start()
+    try:
+        log_handle = open(log_file, "a", encoding="utf-8") if log_file is not None else None
+        try:
+            if log_handle is not None:
+                log_handle.write(f"=== {step_name}: {' '.join(cmd)} ===\n")
+                log_handle.flush()
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                collected.append(line)
+                if log_handle is not None:
+                    log_handle.write(line)
+                    log_handle.flush()
+        finally:
+            if log_handle is not None:
+                log_handle.close()
+        returncode = proc.wait()
+    finally:
+        timer.cancel()
+
+    if timed_out:
+        raise SfMError(
+            f"3D reconstruction timed out during {step_name} after {timeout_sec}s; "
+            "try using fewer frames or a shorter video."
+        )
+
+    combined_log = "".join(collected)
+    if returncode != 0:
         tail = "\n".join(combined_log.strip().splitlines()[-12:])
         raise SfMError(
-            f"COLMAP failed during {step_name} (exit code {proc.returncode}). "
+            f"COLMAP failed during {step_name} (exit code {returncode}). "
             f"Details:\n{tail}"
         )
     return combined_log
@@ -145,17 +203,18 @@ def run_colmap(
             "Try recording a slightly longer or sharper video."
         )
 
-    resolved_bin = resolve_colmap_binary(colmap_bin) or settings.colmap_bin
+    resolved_bin = resolve_colmap_binary(colmap_bin) if colmap_bin is not None else settings.colmap_bin
     if resolved_bin is None or not resolved_bin.is_file():
         raise SfMError(
-            "COLMAP executable was not found. Install COLMAP or set MEASURESCAN_COLMAP_BIN."
+            "COLMAP executable was not found. Install COLMAP or set the COLMAP_BIN environment variable."
         )
 
     eff_gpu = settings.use_gpu if use_gpu is None else bool(use_gpu)
     gpu_flag = "1" if eff_gpu else "0"
     eff_model = camera_model or settings.colmap_camera_model
     eff_single_cam = "1" if (settings.colmap_single_camera if single_camera is None else single_camera) else "0"
-    eff_max_img = settings.max_image_size if max_image_size is None else int(max_image_size)
+    eff_max_img = settings.sift_max_image_size if max_image_size is None else int(max_image_size)
+    eff_max_features = settings.sift_max_num_features
     eff_overlap = settings.colmap_overlap if overlap is None else int(overlap)
     eff_loop = "1" if (settings.colmap_loop_detection if loop_detection is None else loop_detection) else "0"
     eff_threads = settings.colmap_num_threads if num_threads is None else int(num_threads)
@@ -173,9 +232,15 @@ def run_colmap(
     if sparse_dir.exists():
         shutil.rmtree(sparse_dir)
     sparse_dir.mkdir(parents=True, exist_ok=True)
+    log_path = work_p / "colmap.log"
+    if log_path.exists():
+        log_path.unlink()
 
     env = _colmap_env(resolved_bin)
     logs: dict[str, str] = {}
+    v4_flags = _uses_colmap4_feature_flags(str(resolved_bin))
+    extract_prefix = "FeatureExtraction" if v4_flags else "SiftExtraction"
+    match_prefix = "FeatureMatching" if v4_flags else "SiftMatching"
 
     logs["feature_extractor"] = _run_colmap_step(
         resolved_bin,
@@ -189,16 +254,19 @@ def run_colmap(
             eff_model,
             "--ImageReader.single_camera",
             eff_single_cam,
-            "--FeatureExtraction.use_gpu",
+            f"--{extract_prefix}.use_gpu",
             gpu_flag,
-            "--FeatureExtraction.max_image_size",
+            f"--{extract_prefix}.max_image_size",
             str(eff_max_img),
-            "--FeatureExtraction.num_threads",
+            "--SiftExtraction.max_num_features",
+            str(eff_max_features),
+            f"--{extract_prefix}.num_threads",
             str(eff_threads),
         ],
         "feature extraction",
         env,
         eff_timeout,
+        log_file=log_path,
     )
 
     logs["sequential_matcher"] = _run_colmap_step(
@@ -207,9 +275,11 @@ def run_colmap(
             "sequential_matcher",
             "--database_path",
             str(db_path),
-            "--FeatureMatching.use_gpu",
+            f"--{match_prefix}.use_gpu",
             gpu_flag,
-            "--FeatureMatching.num_threads",
+            f"--{match_prefix}.guided_matching",
+            "1",
+            f"--{match_prefix}.num_threads",
             str(eff_threads),
             "--SequentialMatching.overlap",
             str(eff_overlap),
@@ -221,6 +291,7 @@ def run_colmap(
         "sequential feature matching",
         env,
         eff_timeout,
+        log_file=log_path,
     )
 
     logs["mapper"] = _run_colmap_step(
@@ -241,6 +312,7 @@ def run_colmap(
         "sparse mapping",
         env,
         eff_timeout,
+        log_file=log_path,
     )
 
     model_dir, model = _pick_largest_model(sparse_dir)
@@ -272,4 +344,5 @@ def run_colmap(
         num_points3d=num_pts,
         model=model,
         logs=logs,
+        log_file=log_path,
     )

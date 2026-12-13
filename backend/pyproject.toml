@@ -1,3 +1,6 @@
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = [
+    "slow: marks tests that execute full COLMAP SfM on CPU (deselect with '-m \"not slow\"')",
+]
