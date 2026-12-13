@@ -4,6 +4,7 @@ import { ApiError, fileUrl, getResult, getStatus } from "../api/client";
 import type { JobResultResponse, JobStatusResponse } from "../api/types";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { ProgressBar } from "../components/ProgressBar";
+import { PointCloudViewer } from "../components/viewer/PointCloudViewer";
 
 const POLL_INTERVAL_MS = 1500;
 
@@ -70,8 +71,10 @@ export const JobPage: React.FC = () => {
     );
   }
 
+  const isDone = status?.stage === "done" && result !== null;
+
   return (
-    <main className="container">
+    <main className={`container ${isDone ? "container--wide" : ""}`}>
       <div className="topbar">
         <Link to="/" className="back-link">&larr; New Scan</Link>
         <span className="job-id">Job <code>{id}</code></span>
@@ -136,7 +139,7 @@ export const JobPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="actions" style={{ marginTop: "16px" }}>
+          <div className="actions" style={{ marginTop: "16px", marginBottom: "20px" }}>
             <a
               className="btn btn--secondary"
               href={fileUrl(result.files.pointcloud)}
@@ -152,6 +155,12 @@ export const JobPage: React.FC = () => {
               Download Cameras (.json)
             </a>
           </div>
+
+          <PointCloudViewer
+            jobId={result.job_id}
+            pointcloudUrl={fileUrl(result.files.pointcloud)}
+            camerasUrl={fileUrl(result.files.cameras)}
+          />
         </section>
       )}
     </main>
