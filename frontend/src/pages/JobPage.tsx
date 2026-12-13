@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ApiError, fileUrl, getResult, getStatus } from "../api/client";
+import { ApiError, getResult, getStatus } from "../api/client";
 import type { JobResultResponse, JobStatusResponse } from "../api/types";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { ProgressBar } from "../components/ProgressBar";
 import { ResultsTabs } from "../components/ResultsTabs";
+import { SummaryCard } from "../components/SummaryCard";
 
 const POLL_INTERVAL_MS = 1500;
 
@@ -72,11 +73,12 @@ export const JobPage: React.FC = () => {
   }
 
   const isDone = status?.stage === "done" && result !== null;
+  const isFetchingResult = status?.stage === "done" && result === null && !connectionError;
 
   return (
     <main className={`container ${isDone ? "container--wide" : ""}`}>
       <div className="topbar">
-        <Link to="/" className="back-link">&larr; New Scan</Link>
+        <Link to="/" className="btn btn--secondary btn--sm">&larr; New scan</Link>
         <span className="job-id">Job <code>{id}</code></span>
       </div>
 
@@ -99,13 +101,19 @@ export const JobPage: React.FC = () => {
             etaS={status.eta_s}
           />
         ) : (
-          !connectionError && <p className="muted">Connecting to job status...</p>
+          !connectionError && (
+            <div className="skeleton-stack" aria-label="Loading job status">
+              <div className="skeleton skeleton--title" />
+              <div className="skeleton skeleton--bar" />
+              <div className="skeleton skeleton--meta" />
+            </div>
+          )
         )}
 
         {status?.stage === "failed" && (
           <div style={{ marginTop: "16px" }}>
             <ErrorBanner
-              message={status.error || "Processing failed. Please try another video."}
+              message={status.error || "Processing failed. Please try a slower video with good lighting."}
               actionLabel="Try again"
               onAction={() => navigate("/")}
             />
@@ -113,49 +121,19 @@ export const JobPage: React.FC = () => {
         )}
       </section>
 
-      {status?.stage === "done" && result && (
+      {isFetchingResult && (
+        <section className="panel" aria-label="Loading results">
+          <div className="skeleton-stack">
+            <div className="skeleton skeleton--title" />
+            <div className="skeleton skeleton--bar" />
+            <div className="skeleton skeleton--canvas" />
+          </div>
+        </section>
+      )}
+
+      {isDone && result && (
         <section className="panel results-panel" aria-label="Results">
-          <div className="results-head">
-            <h2>Results</h2>
-            <span className={`flag-pill flag-pill--${result.flag.toLowerCase()}`}>
-              {result.flag} Confidence ({result.confidence.toFixed(1)}/100)
-            </span>
-          </div>
-
-          <p className="muted">{result.explanation}</p>
-
-          <div className="stats-grid">
-            <div className="stat-box">
-              <span className="stat-label">Global Scale (s*)</span>
-              <strong className="stat-value">{result.global_scale.toFixed(5)}</strong>
-            </div>
-            <div className="stat-box">
-              <span className="stat-label">Rel. Scale Uncertainty (&sigma;<sub>s</sub>)</span>
-              <strong className="stat-value">{(result.rel_uncertainty * 100).toFixed(2)}%</strong>
-            </div>
-            <div className="stat-box">
-              <span className="stat-label">Aligned Frames</span>
-              <strong className="stat-value">{result.per_frame.length}</strong>
-            </div>
-          </div>
-
-          <div className="actions" style={{ marginTop: "16px", marginBottom: "20px" }}>
-            <a
-              className="btn btn--secondary"
-              href={fileUrl(result.files.pointcloud)}
-              download="pointcloud.ply"
-            >
-              Download Point Cloud (.ply)
-            </a>
-            <a
-              className="btn btn--secondary"
-              href={fileUrl(result.files.cameras)}
-              download="cameras.json"
-            >
-              Download Cameras (.json)
-            </a>
-          </div>
-
+          <SummaryCard result={result} />
           <ResultsTabs result={result} />
         </section>
       )}

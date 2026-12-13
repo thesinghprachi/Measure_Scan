@@ -89,13 +89,14 @@ export const UploadPage: React.FC = () => {
             disabled={busy !== null}
             onClick={() => void handleDemo()}
           >
-            {busy === "demo" ? "Loading sample..." : "Use sample scene"}
+            {busy === "demo" ? "Loading demo..." : "Use sample scene (Demo, precomputed)"}
           </button>
         </div>
 
         <p className="hint">
-          Tip: Move slowly with steady overlap across textured surfaces. Jobs run on CPU and
-          typically take 1&ndash;2 minutes in dev mode (5&ndash;15 minutes in full mode).
+          <strong>Demo scene, precomputed:</strong> opens an instant sample scan without waiting.
+          For your own 20&ndash;30 s video, move slowly with steady overlap across textured
+          surfaces (CPU processing takes ~1&ndash;2 min in dev mode, 5&ndash;15 min in full mode).
         </p>
       </section>
     </main>

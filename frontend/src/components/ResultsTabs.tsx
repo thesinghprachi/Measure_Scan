@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { fileUrl } from "../api/client";
 import type { JobResultResponse } from "../api/types";
 import { DepthGallery, buildDepthFramePairs } from "./DepthGallery";
@@ -6,22 +6,42 @@ import { MetricsTable } from "./MetricsTable";
 import { ScaleChart } from "./ScaleChart";
 import { PointCloudViewer } from "./viewer/PointCloudViewer";
 
-export type ResultTabId = "viewer" | "depth" | "metrics";
+export type ResultTabId = "viewer" | "depth" | "metrics" | "3dgs";
 
 interface ResultsTabsProps {
   result: JobResultResponse;
 }
 
-const TAB_ITEMS: ReadonlyArray<{ id: ResultTabId; label: string }> = [
-  { id: "viewer", label: "3D & Measure" },
-  { id: "depth", label: "Depth" },
-  { id: "metrics", label: "Metrics" },
-];
+function isVideoMedia(url: string): boolean {
+  const clean = url.split("?")[0].toLowerCase();
+  return clean.endsWith(".mp4") || clean.endsWith(".webm");
+}
 
 export const ResultsTabs: React.FC<ResultsTabsProps> = ({ result }) => {
+  const gsMedia = result.files.gs_media ?? [];
+  const has3dgs = gsMedia.length > 0;
+
+  const tabItems = useMemo<ReadonlyArray<{ id: ResultTabId; label: string }>>(() => {
+    const base: Array<{ id: ResultTabId; label: string }> = [
+      { id: "viewer", label: "3D & Measure" },
+      { id: "depth", label: "Depth" },
+      { id: "metrics", label: "Metrics" },
+    ];
+    if (has3dgs) {
+      base.push({ id: "3dgs", label: "3DGS" });
+    }
+    return base;
+  }, [has3dgs]);
+
   const [activeTab, setActiveTab] = useState<ResultTabId>("viewer");
   const [selectedFrameIndex, setSelectedFrameIndex] = useState<number>(0);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    if (activeTab === "3dgs" && !has3dgs) {
+      setActiveTab("viewer");
+    }
+  }, [activeTab, has3dgs]);
 
   const pairs = useMemo(
     () =>
@@ -44,25 +64,25 @@ export const ResultsTabs: React.FC<ResultsTabsProps> = ({ result }) => {
   };
 
   const handleTabKeyDown = (evt: React.KeyboardEvent<HTMLDivElement>) => {
-    const curIdx = TAB_ITEMS.findIndex((t) => t.id === activeTab);
+    const curIdx = tabItems.findIndex((t) => t.id === activeTab);
     if (evt.key === "ArrowRight") {
       evt.preventDefault();
-      const next = (curIdx + 1) % TAB_ITEMS.length;
-      setActiveTab(TAB_ITEMS[next].id);
+      const next = (curIdx + 1) % tabItems.length;
+      setActiveTab(tabItems[next].id);
       tabRefs.current[next]?.focus();
     } else if (evt.key === "ArrowLeft") {
       evt.preventDefault();
-      const prev = (curIdx - 1 + TAB_ITEMS.length) % TAB_ITEMS.length;
-      setActiveTab(TAB_ITEMS[prev].id);
+      const prev = (curIdx - 1 + tabItems.length) % tabItems.length;
+      setActiveTab(tabItems[prev].id);
       tabRefs.current[prev]?.focus();
     } else if (evt.key === "Home") {
       evt.preventDefault();
-      setActiveTab(TAB_ITEMS[0].id);
+      setActiveTab(tabItems[0].id);
       tabRefs.current[0]?.focus();
     } else if (evt.key === "End") {
       evt.preventDefault();
-      const last = TAB_ITEMS.length - 1;
-      setActiveTab(TAB_ITEMS[last].id);
+      const last = tabItems.length - 1;
+      setActiveTab(tabItems[last].id);
       tabRefs.current[last]?.focus();
     }
   };
@@ -75,7 +95,7 @@ export const ResultsTabs: React.FC<ResultsTabsProps> = ({ result }) => {
         aria-label="Scan result views"
         onKeyDown={handleTabKeyDown}
       >
-        {TAB_ITEMS.map((tab, idx) => {
+        {tabItems.map((tab, idx) => {
           const isSelected = activeTab === tab.id;
           return (
             <button
@@ -151,6 +171,43 @@ export const ResultsTabs: React.FC<ResultsTabsProps> = ({ result }) => {
           </div>
         )}
       </div>
+
+      {has3dgs && (
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-3dgs"
+          hidden={activeTab !== "3dgs"}
+        >
+          {activeTab === "3dgs" && (
+            <div className="gs-preview-grid">
+              {gsMedia.map((mediaPath) => {
+                const resolved = fileUrl(mediaPath);
+                const fname = mediaPath.split("/").pop() ?? "3dgs";
+                return (
+                  <figure key={mediaPath} className="depth-figure">
+                    <figcaption>3D Gaussian Splatting Render ({fname})</figcaption>
+                    {isVideoMedia(mediaPath) ? (
+                      <video
+                        className="gs-media-el"
+                        src={resolved}
+                        controls
+                        loop
+                        playsInline
+                      />
+                    ) : (
+                      <img
+                        className="gs-media-el"
+                        src={resolved}
+                        alt={`3DGS preview ${fname}`}
+                      />
+                    )}
+                  </figure>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

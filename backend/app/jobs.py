@@ -58,6 +58,7 @@ class JobRecord:
     started_at: str | None = None
     finished_at: str | None = None
     video_path: str | None = None
+    is_demo: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -73,6 +74,7 @@ class JobRecord:
             started_at=data.get("started_at"),
             finished_at=data.get("finished_at"),
             video_path=data.get("video_path"),
+            is_demo=bool(data.get("is_demo", False)),
         )
 
 
@@ -216,6 +218,7 @@ class JobManager:
             started_at=now_iso,
             finished_at=now_iso,
             video_path=None,
+            is_demo=True,
         )
         with self._lock:
             self._save_record(record)

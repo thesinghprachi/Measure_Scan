@@ -40,6 +40,20 @@ export interface ResultFiles {
   cameras: string;
   depth_images: string[];
   frames: string[];
+  gs_media?: string[];
+}
+
+export interface ConfidenceFactor {
+  value: number;
+  score: number;
+  explanation: string;
+}
+
+export interface ConfidenceBreakdownData {
+  scale_variation: ConfidenceFactor;
+  mean_inlier_ratio: ConfidenceFactor;
+  matched_points: ConfidenceFactor;
+  parallax: ConfidenceFactor;
 }
 
 export interface JobResultResponse {
@@ -49,6 +63,8 @@ export interface JobResultResponse {
   confidence: number;
   flag: ConfidenceFlag;
   explanation: string;
+  is_demo?: boolean;
+  confidence_breakdown?: ConfidenceBreakdownData;
   per_frame: PerFrameMetric[];
   files: ResultFiles;
 }

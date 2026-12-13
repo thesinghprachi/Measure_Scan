@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import asdict
 from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 
-from .scale import FrameScale, GlobalScale, sfm_only, single_global_fit
+from .scale import (
+    FrameScale,
+    GlobalScale,
+    compute_confidence_breakdown,
+    sfm_only,
+    single_global_fit,
+)
 
 
 def _clean_float(val: float, digits: int = 6) -> float | None:
@@ -55,12 +62,28 @@ def build_metrics_payload(
         else float(baseline_single_global)
     )
 
+    breakdown = global_result.breakdown
+    if breakdown is None:
+        mean_pts = (
+            global_result.total_points / float(max(global_result.num_valid_frames, 1))
+            if global_result.num_valid_frames > 0
+            else 0.0
+        )
+        breakdown = compute_confidence_breakdown(
+            global_result.rel_uncertainty,
+            global_result.mean_inlier_ratio,
+            mean_pts,
+            global_result.total_points,
+            global_result.median_parallax_deg,
+        )
+
     return {
         "global_scale": round(float(global_result.s_star), 6),
         "rel_uncertainty": round(float(global_result.rel_uncertainty), 6),
         "confidence": round(float(global_result.confidence_score), 1),
         "flag": global_result.flag,
         "explanation": global_result.explanation,
+        "confidence_breakdown": asdict(breakdown),
         "summary": {
             "num_valid_frames": int(global_result.num_valid_frames),
             "mean_inlier_ratio": round(float(global_result.mean_inlier_ratio), 4),

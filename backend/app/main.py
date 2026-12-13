@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import cv2
+from dataclasses import asdict
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -15,6 +16,7 @@ from fastapi.responses import FileResponse
 from .jobs import JobManager
 from .measure import measure_points
 from .schemas import (
+    ConfidenceBreakdownSchema,
     JobResultResponse,
     JobStatusResponse,
     MeasureRequest,
@@ -24,12 +26,14 @@ from .schemas import (
     UploadResponse,
 )
 from measurescan.config import get_settings
+from measurescan.scale import compute_confidence_breakdown
 
 
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
 ALLOWED_TOP_FILES = {"pointcloud.ply", "cameras.json"}
 ALLOWED_FRAME_EXTS = {".jpg", ".jpeg", ".png"}
 ALLOWED_DEPTH_EXTS = {".png"}
+ALLOWED_GS_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm"}
 
 
 def _probe_video_duration_sec(video_path: Path) -> float:
@@ -213,6 +217,7 @@ def create_app(
         metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
         frames_dir = jdir / "frames"
         depth_dir = jdir / "depth"
+        gs_dir = jdir / "3dgs"
 
         frame_urls = (
             [
@@ -232,6 +237,55 @@ def create_app(
             if depth_dir.is_dir()
             else []
         )
+        gs_urls = (
+            [
+                f"/files/{job_id}/3dgs/{p.name}"
+                for p in sorted(gs_dir.iterdir())
+                if p.is_file() and p.suffix.lower() in ALLOWED_GS_EXTS
+            ]
+            if gs_dir.is_dir()
+            else []
+        )
+
+        raw_breakdown = metrics.get("confidence_breakdown")
+        if not isinstance(raw_breakdown, dict):
+            per_frame_list = metrics.get("per_frame", [])
+            summary = metrics.get("summary", {})
+            n_valid = int(summary.get("num_valid_frames") or len(per_frame_list))
+            total_pts = int(
+                summary.get("total_matched_points")
+                or sum(int(r.get("n_points", 0)) for r in per_frame_list)
+            )
+            mean_pts = total_pts / float(max(n_valid, 1)) if n_valid > 0 else 0.0
+            inlier_vals = [
+                float(r["inlier_ratio"])
+                for r in per_frame_list
+                if r.get("inlier_ratio") is not None
+            ]
+            mean_inlier = float(
+                summary.get("mean_inlier_ratio")
+                if summary.get("mean_inlier_ratio") is not None
+                else (sum(inlier_vals) / len(inlier_vals) if inlier_vals else 0.0)
+            )
+            parallax_vals = sorted(
+                float(r["parallax_deg"])
+                for r in per_frame_list
+                if r.get("parallax_deg") is not None
+            )
+            med_parallax = float(
+                summary.get("median_parallax_deg")
+                if summary.get("median_parallax_deg") is not None
+                else (parallax_vals[len(parallax_vals) // 2] if parallax_vals else 0.0)
+            )
+            raw_breakdown = asdict(
+                compute_confidence_breakdown(
+                    float(metrics.get("rel_uncertainty", 0.0)),
+                    mean_inlier,
+                    mean_pts,
+                    total_pts,
+                    med_parallax,
+                )
+            )
 
         return JobResultResponse(
             job_id=job_id,
@@ -240,12 +294,15 @@ def create_app(
             confidence=float(metrics["confidence"]),
             flag=metrics["flag"],
             explanation=str(metrics["explanation"]),
+            is_demo=bool(record.is_demo),
+            confidence_breakdown=ConfidenceBreakdownSchema(**raw_breakdown),
             per_frame=[PerFrameMetric(**row) for row in metrics.get("per_frame", [])],
             files=ResultFiles(
                 pointcloud=f"/files/{job_id}/pointcloud.ply",
                 cameras=f"/files/{job_id}/cameras.json",
                 depth_images=depth_urls,
                 frames=frame_urls,
+                gs_media=gs_urls,
             ),
         )
 
@@ -277,6 +334,8 @@ def create_app(
             allowed = True
         elif len(parts) == 2 and parts[0] == "depth" and target.suffix.lower() in ALLOWED_DEPTH_EXTS:
             allowed = True
+        elif len(parts) == 2 and parts[0] == "3dgs" and target.suffix.lower() in ALLOWED_GS_EXTS:
+            allowed = True
 
         if not allowed:
             raise HTTPException(status_code=403, detail="Access to this file is not permitted.")
@@ -285,12 +344,19 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"File '{file_path}' was not found.")
 
         media_type = "application/octet-stream"
-        if target.suffix.lower() == ".json":
+        ext_lower = target.suffix.lower()
+        if ext_lower == ".json":
             media_type = "application/json"
-        elif target.suffix.lower() == ".png":
+        elif ext_lower == ".png":
             media_type = "image/png"
-        elif target.suffix.lower() in {".jpg", ".jpeg"}:
+        elif ext_lower in {".jpg", ".jpeg"}:
             media_type = "image/jpeg"
+        elif ext_lower == ".webp":
+            media_type = "image/webp"
+        elif ext_lower == ".mp4":
+            media_type = "video/mp4"
+        elif ext_lower == ".webm":
+            media_type = "video/webm"
 
         return FileResponse(path=target, media_type=media_type, filename=target.name)
 

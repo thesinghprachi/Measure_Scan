@@ -335,6 +335,8 @@ def test_bad_file_type_and_overlong_video_rejected(tmp_path: Path) -> None:
 def test_demo_endpoint_returns_done_immediately(tmp_path: Path) -> None:
     demo_dir = tmp_path / "demo"
     _write_fake_job_outputs(demo_dir)
+    (demo_dir / "3dgs").mkdir()
+    cv2.imwrite(str(demo_dir / "3dgs" / "preview.png"), np.zeros((32, 32, 3), dtype=np.uint8))
     app = create_app(jobs_dir=tmp_path / "jobs", demo_dir=demo_dir)
 
     with TestClient(app) as client:
@@ -349,7 +351,17 @@ def test_demo_endpoint_returns_done_immediately(tmp_path: Path) -> None:
 
         res = client.get(f"/result/{job_id}")
         assert res.status_code == 200
-        assert res.json()["global_scale"] == pytest.approx(2.0)
+        body = res.json()
+        assert body["global_scale"] == pytest.approx(2.0)
+        assert body["is_demo"] is True
+        assert body["files"]["gs_media"] == [f"/files/{job_id}/3dgs/preview.png"]
+        bd = body["confidence_breakdown"]
+        for key in ("scale_variation", "mean_inlier_ratio", "matched_points", "parallax"):
+            assert 0.0 <= bd[key]["score"] <= 1.0
+            assert isinstance(bd[key]["explanation"], str) and len(bd[key]["explanation"]) > 5
+
+        gs_resp = client.get(body["files"]["gs_media"][0])
+        assert gs_resp.status_code == 200
 
         meas = client.post(f"/measure/{job_id}", json={"p1": [0.0, 0.0, 0.0], "p2": [1.0, 0.0, 0.0]})
         assert meas.status_code == 200

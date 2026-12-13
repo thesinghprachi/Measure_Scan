@@ -119,8 +119,42 @@ def test_global_scale_robust_recovery_and_confidence_flags() -> None:
     assert abs(gs_clean.s_star - true_s) / true_s < 0.05
     assert gs_clean.flag == "High"
     assert gs_clean.confidence_score >= 75.0
+    assert gs_clean.breakdown is not None
+    for factor in (
+        gs_clean.breakdown.scale_variation,
+        gs_clean.breakdown.mean_inlier_ratio,
+        gs_clean.breakdown.matched_points,
+        gs_clean.breakdown.parallax,
+    ):
+        assert 0.0 <= factor.score <= 1.0
+        assert len(factor.explanation) > 5
+    assert gs_clean.breakdown.mean_inlier_ratio.score >= 0.75
     assert sfm_only() == 1.0
     assert abs(single_global_fit(clean_frames) - true_s) / true_s < 0.08
+
+    # Medium case: moderate point count / parallax / spread -> Medium flag (45..74.9).
+    medium_frames = [
+        FrameScale(
+            s_i=true_s * (1.0 + (0.08 if idx % 2 == 0 else -0.08)),
+            inlier_ratio=0.55,
+            residual_spread=0.12,
+            n_points=22,
+            frame_name=f"{idx + 1:04d}.jpg",
+            parallax_deg=3.0,
+        )
+        for idx in range(8)
+    ]
+    gs_med = global_scale(medium_frames, {f.frame_name: 3.0 for f in medium_frames})
+    assert gs_med.flag == "Medium"
+    assert 45.0 <= gs_med.confidence_score < 75.0
+    assert gs_med.breakdown is not None
+    for factor in (
+        gs_med.breakdown.scale_variation,
+        gs_med.breakdown.mean_inlier_ratio,
+        gs_med.breakdown.matched_points,
+        gs_med.breakdown.parallax,
+    ):
+        assert 0.0 <= factor.score <= 1.0
 
     # Noisy / low-inlier case -> Low confidence flag.
     noisy_frames = [
@@ -137,6 +171,15 @@ def test_global_scale_robust_recovery_and_confidence_flags() -> None:
     gs_noisy = global_scale(noisy_frames, {f.frame_name: 0.8 for f in noisy_frames})
     assert gs_noisy.flag == "Low"
     assert gs_noisy.confidence_score < 45.0
+    assert gs_noisy.breakdown is not None
+    for factor in (
+        gs_noisy.breakdown.scale_variation,
+        gs_noisy.breakdown.mean_inlier_ratio,
+        gs_noisy.breakdown.matched_points,
+        gs_noisy.breakdown.parallax,
+    ):
+        assert 0.0 <= factor.score <= 1.0
+    assert gs_noisy.breakdown.mean_inlier_ratio.score < 0.40
 
 
 def test_pointcloud_cameras_and_metrics_export(tmp_path: Path) -> None:

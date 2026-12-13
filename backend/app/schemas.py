@@ -47,6 +47,20 @@ class ResultFiles(BaseModel):
     cameras: str
     depth_images: list[str]
     frames: list[str]
+    gs_media: list[str] = Field(default_factory=list)
+
+
+class ConfidenceFactorSchema(BaseModel):
+    value: float
+    score: float = Field(ge=0.0, le=1.0)
+    explanation: str
+
+
+class ConfidenceBreakdownSchema(BaseModel):
+    scale_variation: ConfidenceFactorSchema
+    mean_inlier_ratio: ConfidenceFactorSchema
+    matched_points: ConfidenceFactorSchema
+    parallax: ConfidenceFactorSchema
 
 
 class JobResultResponse(BaseModel):
@@ -56,6 +70,8 @@ class JobResultResponse(BaseModel):
     confidence: float
     flag: Literal["High", "Medium", "Low"]
     explanation: str
+    is_demo: bool = False
+    confidence_breakdown: ConfidenceBreakdownSchema
     per_frame: list[PerFrameMetric]
     files: ResultFiles
 

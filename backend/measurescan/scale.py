@@ -28,6 +28,25 @@ class FrameScale:
 
 
 @dataclass(frozen=True)
+class ConfidenceFactor:
+    """Single factor contributing to the 0-100 confidence score."""
+
+    value: float
+    score: float
+    explanation: str
+
+
+@dataclass(frozen=True)
+class ConfidenceBreakdown:
+    """Detailed 0-1 sub-scores explaining how confidence was computed."""
+
+    scale_variation: ConfidenceFactor
+    mean_inlier_ratio: ConfidenceFactor
+    matched_points: ConfidenceFactor
+    parallax: ConfidenceFactor
+
+
+@dataclass(frozen=True)
 class GlobalScale:
     """Robustly aggregated global metric scale s* and confidence diagnostics."""
 
@@ -40,6 +59,7 @@ class GlobalScale:
     mean_inlier_ratio: float = 0.0
     total_points: int = 0
     median_parallax_deg: float = 0.0
+    breakdown: ConfidenceBreakdown | None = None
 
 
 def _sample_bilinear(depth_map: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
@@ -281,6 +301,87 @@ def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
     return float(v_sorted[min(idx, len(v_sorted) - 1)])
 
 
+def compute_confidence_breakdown(
+    rel_uncertainty: float,
+    mean_inlier_ratio: float,
+    mean_points_per_frame: float,
+    total_points: int,
+    median_parallax_deg: float,
+    *,
+    settings: Settings | None = None,
+) -> ConfidenceBreakdown:
+    """Compute 0-1 sub-scores and one-line explanations for each confidence factor."""
+    cfg = settings or get_settings()
+
+    spread_score = round(
+        float(np.clip(1.0 - rel_uncertainty / cfg.confidence_target_spread, 0.0, 1.0)),
+        4,
+    )
+    inlier_score = round(
+        float(np.clip(mean_inlier_ratio / cfg.confidence_target_inlier_ratio, 0.0, 1.0)),
+        4,
+    )
+    points_score = round(
+        float(np.clip(mean_points_per_frame / cfg.confidence_target_points_per_frame, 0.0, 1.0)),
+        4,
+    )
+    parallax_score = round(
+        float(np.clip(median_parallax_deg / cfg.confidence_target_parallax_deg, 0.0, 1.0)),
+        4,
+    )
+
+    if spread_score >= 0.75:
+        spread_msg = f"Per-frame scale stayed steady across keyframes ({rel_uncertainty:.1%} spread)."
+    elif spread_score >= 0.4:
+        spread_msg = f"Moderate frame-to-frame scale drift ({rel_uncertainty:.1%} spread)."
+    else:
+        spread_msg = f"High scale variation across frames ({rel_uncertainty:.1%} spread)."
+
+    if inlier_score >= 0.75:
+        inlier_msg = f"Strong depth-to-SfM agreement ({mean_inlier_ratio:.0%} average inliers)."
+    elif inlier_score >= 0.45:
+        inlier_msg = f"Mixed depth-to-SfM agreement ({mean_inlier_ratio:.0%} average inliers)."
+    else:
+        inlier_msg = f"Low depth-to-SfM agreement ({mean_inlier_ratio:.0%} average inliers)."
+
+    if points_score >= 0.75:
+        points_msg = f"Dense 3D support ({total_points} matched points, {mean_points_per_frame:.0f}/frame)."
+    elif points_score >= 0.4:
+        points_msg = f"Moderate 3D point coverage ({total_points} total, {mean_points_per_frame:.0f}/frame)."
+    else:
+        points_msg = f"Sparse 3D point coverage ({total_points} total, {mean_points_per_frame:.0f}/frame)."
+
+    if parallax_score >= 0.75:
+        parallax_msg = f"Healthy camera baseline (median {median_parallax_deg:.1f} deg triangulation angle)."
+    elif parallax_score >= 0.4:
+        parallax_msg = f"Modest camera parallax (median {median_parallax_deg:.1f} deg angle)."
+    else:
+        parallax_msg = f"Low camera parallax (median {median_parallax_deg:.1f} deg); move laterally more."
+
+    return ConfidenceBreakdown(
+        scale_variation=ConfidenceFactor(
+            value=round(float(rel_uncertainty), 6),
+            score=spread_score,
+            explanation=spread_msg,
+        ),
+        mean_inlier_ratio=ConfidenceFactor(
+            value=round(float(mean_inlier_ratio), 4),
+            score=inlier_score,
+            explanation=inlier_msg,
+        ),
+        matched_points=ConfidenceFactor(
+            value=round(float(total_points), 1),
+            score=points_score,
+            explanation=points_msg,
+        ),
+        parallax=ConfidenceFactor(
+            value=round(float(median_parallax_deg), 3),
+            score=parallax_score,
+            explanation=parallax_msg,
+        ),
+    )
+
+
 def global_scale(
     frame_scales: Sequence[FrameScale],
     parallax_by_frame: dict[str, float] | dict[int, float] | None = None,
@@ -302,6 +403,7 @@ def global_scale(
             flag="Low",
             explanation="No valid 3D-to-depth correspondences were found to estimate metric scale.",
             num_valid_frames=0,
+            breakdown=compute_confidence_breakdown(1.0, 0.0, 0.0, 0, 0.0, settings=cfg),
         )
 
     s_vals = np.array([fs.s_i for fs in usable], dtype=np.float64)
@@ -356,10 +458,18 @@ def global_scale(
     total_points = int(np.sum(n_pts))
     median_parallax = float(np.median(parallaxes))
 
-    spread_score = float(np.clip(1.0 - rel_uncertainty / cfg.confidence_target_spread, 0.0, 1.0))
-    inlier_score = float(np.clip(mean_inlier / cfg.confidence_target_inlier_ratio, 0.0, 1.0))
-    points_score = float(np.clip(mean_points / cfg.confidence_target_points_per_frame, 0.0, 1.0))
-    parallax_score = float(np.clip(median_parallax / cfg.confidence_target_parallax_deg, 0.0, 1.0))
+    breakdown = compute_confidence_breakdown(
+        rel_uncertainty,
+        mean_inlier,
+        mean_points,
+        total_points,
+        median_parallax,
+        settings=cfg,
+    )
+    spread_score = breakdown.scale_variation.score
+    inlier_score = breakdown.mean_inlier_ratio.score
+    points_score = breakdown.matched_points.score
+    parallax_score = breakdown.parallax.score
     frame_factor = float(np.clip(len(usable) / float(cfg.confidence_min_frames_for_high), 0.25, 1.0))
 
     raw_score = 100.0 * frame_factor * (
@@ -397,6 +507,7 @@ def global_scale(
         mean_inlier_ratio=mean_inlier,
         total_points=total_points,
         median_parallax_deg=median_parallax,
+        breakdown=breakdown,
     )
 
 

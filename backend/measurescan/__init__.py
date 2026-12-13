@@ -8,8 +8,11 @@ from .metrics import build_metrics_payload, write_metrics_json
 from .pipeline import PipelineError, run_pipeline
 from .pointcloud import export_cameras_json, write_metric_ply
 from .scale import (
+    ConfidenceBreakdown,
+    ConfidenceFactor,
     FrameScale,
     GlobalScale,
+    compute_confidence_breakdown,
     compute_frame_parallax,
     frame_scale,
     global_scale,
@@ -21,6 +24,8 @@ from .uncertainty import build_points_tree, estimate_scene_scale, local_noise, m
 
 __all__ = [
     "Camera",
+    "ConfidenceBreakdown",
+    "ConfidenceFactor",
     "DepthResult",
     "FrameInfo",
     "FrameScale",
@@ -34,6 +39,7 @@ __all__ = [
     "SparseModel",
     "build_metrics_payload",
     "build_points_tree",
+    "compute_confidence_breakdown",
     "compute_frame_parallax",
     "estimate_scene_scale",
     "export_cameras_json",
