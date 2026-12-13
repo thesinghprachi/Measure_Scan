@@ -1,0 +1,9 @@
+﻿node_modules/
+__pycache__/
+.venv/
+.env
+data/jobs/
+data/samples/*.mp4
+*.npy
+*.ply
+frontend/dist/
