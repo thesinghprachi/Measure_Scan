@@ -104,6 +104,36 @@ class Settings:
     min_registration_ratio: float = 0.70
     min_points3d: int = 500
 
+    # Depth inference defaults (CPU-friendly Depth Anything V2 Metric Small).
+    depth_model_id: str = "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf"
+    depth_infer_max_size: int = 518
+    depth_min_meters: float = 0.05
+    depth_max_meters: float = 100.0
+
+    # Per-frame and global scale alignment thresholds.
+    scale_min_points_per_frame: int = 10
+    scale_ransac_min_points: int = 15
+    scale_ransac_iters: int = 64
+    scale_inlier_rel_tol: float = 0.20
+    scale_min_colmap_depth: float = 1e-3
+    scale_huber_delta: float = 0.15
+    scale_huber_iters: int = 10
+    scale_min_valid_frames: int = 3
+
+    # Confidence scoring weights & trust-flag thresholds (0-100).
+    confidence_high_min: float = 75.0
+    confidence_medium_min: float = 45.0
+    confidence_target_spread: float = 0.25
+    confidence_target_inlier_ratio: float = 0.75
+    confidence_target_points_per_frame: float = 40.0
+    confidence_target_parallax_deg: float = 5.0
+    confidence_min_frames_for_high: int = 10
+    confidence_min_inlier_for_high: float = 0.50
+    confidence_weight_spread: float = 0.35
+    confidence_weight_inliers: float = 0.30
+    confidence_weight_points: float = 0.20
+    confidence_weight_parallax: float = 0.15
+
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root)
         self.data_dir = Path(os.environ.get("MEASURESCAN_DATA_DIR", self.repo_root / "data"))
